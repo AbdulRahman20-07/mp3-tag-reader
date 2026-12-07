@@ -1,0 +1,7 @@
+a.out
+mp3reader
+*.o
+*.exe
+*.mp3
+test-output/
+.vscode/

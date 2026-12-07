@@ -1,0 +1,213 @@
+MP3 TAG READER AND EDITOR
+Abdul Rahman A
+
+1. PROJECT PURPOSE
+
+This C program reads and edits information stored inside an MP3 file.
+This information is called metadata. Examples are the title, artist,
+album, year, genre, and comment. The project supports ID3v2.3.0 tags.
+
+2. HOW TO COMPILE
+
+Open a Linux or WSL terminal in the source folder and run:
+
+gcc -Wall -Wextra -std=c11 main.c mp3view.c mp3edit.c -o mp3reader
+
+3. COMMANDS
+
+./mp3reader --help
+    Shows the supported options.
+
+./mp3reader -v song.mp3
+    Displays the six supported metadata fields.
+
+cp song.mp3 working-copy.mp3
+./mp3reader -e -t "New Title" working-copy.mp3
+    Changes the title in a copy of the file.
+
+Other edit options are -a for artist, -A for album, -y for year,
+-m for content type/genre, and -c for comment. Only -A uses a capital letter.
+Use quotes around a value containing spaces.
+
+4. FILE ORGANISATION
+
+main.c handles the command the user enters.
+mp3view.c reads and prints the metadata.
+mp3edit.c changes an existing metadata value.
+mp3_tag_reader.h contains the public function declarations.
+
+5. BASIC TAG STRUCTURE
+
+For the ordinary tags handled here, the file starts with a 10-byte ID3
+header. Frames follow that header. Each frame stores one type of information.
+
+The tag header contains:
+    3 bytes for "ID3"
+    2 bytes for version and revision
+    1 byte for flags
+    4 bytes for tag size
+
+Each ID3v2.3 frame has a 10-byte header:
+    4 bytes for frame ID
+    4 bytes for frame data size
+    2 bytes for flags
+
+The frame's data follows its header. A text frame starts with an encoding
+byte. Encoding tells the program how the text is represented as bytes.
+The size of a frame includes its data but excludes its 10-byte header.
+
+Supported IDs:
+    TIT2 - Title
+    TPE1 - Artist
+    TALB - Album
+    TYER - Year
+    TCON - Content type / genre
+    COMM - Comment
+
+The tag size uses seven bits from each size byte. This is called a synchsafe
+integer. The frame size in ID3v2.3 uses all eight bits of each size byte.
+These two sizes need different conversion functions.
+
+6. FUNCTIONS IN MAIN.C
+
+6.1 showUsage(programName)
+Prints the command format for viewing, editing, and help. programName is
+argv[0], so the examples use the executable name entered by the user.
+
+6.2 showHelp(programName)
+Prints the meaning of each option, then calls showUsage().
+
+6.3 isValidEditOption(editOption)
+Compares the option with -t, -a, -A, -y, -m, and -c.
+Returns 1 for a supported option and 0 otherwise.
+
+6.4 hasMp3Extension(fileName)
+Uses strrchr() to find the last dot in the filename. It checks whether the
+ending is exactly .mp3. This check is case-sensitive. The reader/editor
+separately checks the actual ID3 header.
+
+6.5 main(argc, argv)
+argc counts command-line arguments, including the executable name.
+argv holds their strings. main checks the argument count and selected
+operation before calling viewMp3File() or editMp3File().
+
+For ./mp3reader -e -t "New Title" song.mp3:
+    argc is 5
+    argv[0] is ./mp3reader
+    argv[1] is -e
+    argv[2] is -t
+    argv[3] is New Title
+    argv[4] is song.mp3
+
+7. FUNCTIONS IN MP3VIEW.C
+
+7.1 getTagSize(header)
+Combines the four tag-size bytes using seven bits from each byte.
+Returns the tag data size, excluding the initial 10-byte header.
+
+7.2 getFrameSize(header)
+Combines four ordinary size bytes from a frame header into one number.
+The most significant byte is stored first. This order is called big-endian.
+
+7.3 addUtf8Character(text, textSize, textLength, character)
+Converts one Unicode character number into UTF-8 bytes and appends them to
+the output text. It checks for room and keeps a final zero byte so printf
+can use the result as a C string. Returns 1 when appended and 0 if full.
+
+7.4 decodeUtf16(data, byteCount, littleEndian, text, textSize)
+Reads UTF-16 text and converts it for display. It reads two-byte units,
+handles characters requiring two such units, and stops at a zero character.
+littleEndian says which byte in a pair comes first. A byte order mark,
+or BOM, identifies this order. Invalid UTF-16 returns -1. Output can be
+shortened to fit the display buffer.
+
+7.5 readTextFrame(mp3File, frameSize, text, textSize)
+Reads the encoding byte and the text in an ordinary text frame. Encoding 00
+is copied as bytes. Encoding 01 is decoded using its BOM and decodeUtf16().
+It skips excess data when needed so reading can continue at the next frame.
+It returns 1 for a read, 0 for an unsupported/oversized value with a message,
+and -1 for a read or format error.
+
+7.6 readCommentFrame(mp3File, frameSize, comment, commentSize)
+A comment frame contains an encoding byte, three language bytes, a short
+description ending with a zero character, and then the actual comment.
+This function finds the comment after that description and copies or
+decodes it. It uses the same success/error return convention as readTextFrame().
+
+7.7 viewMp3File(fileName)
+Opens the file in rb mode. Checks the ID3 identifier, version, selected
+header flags, and tag size. It visits frames within the tag, sends supported
+frames to the appropriate reader, and skips other frames using fseek().
+It closes the file and prints the six values. Missing values show "Not found".
+
+8. FUNCTIONS IN MP3EDIT.C
+
+8.1 getTagSize(header)
+Reads the tag size in the same way as the viewer's helper.
+
+8.2 getFrameSize(header)
+Reads the frame data size in the same way as the viewer's helper.
+
+8.3 getFrameID(editOption)
+Maps the user's option to a frame ID. For example, -t returns TIT2.
+Returns NULL when the option is invalid.
+
+8.4 getFieldName(editOption)
+Returns a readable field name for the result message, such as Title or Album.
+
+8.5 getTextStart(data, size, isComment, textStart)
+Finds where replacement text belongs inside the frame. It keeps the encoding
+information. For comments it also skips the language and description.
+It preserves UTF-16 BOM bytes when present. textStart receives the position.
+Returns 1 if the position was found and 0 for an unsupported or invalid layout.
+
+8.6 writeText(file, dataPosition, frameSize, textStart, newValue,
+              isUtf16, littleEndian)
+Checks the available byte space before writing. For UTF-16 fields it accepts
+ASCII input and writes two bytes per character in the existing byte order.
+For encoding 00 it writes the supplied text bytes directly. It fills remaining
+space with zero bytes to clear old letters. Returns 1 on success and 0 when
+the value cannot be written. An I/O failure can happen after a partial write.
+
+8.7 editMp3File(editOption, newValue, fileName)
+Opens the file in r+b mode, which allows reading and writing binary data.
+Checks the header and searches for the requested frame. It remembers the
+frame data position with ftell(), finds the text start, and calls writeText().
+It changes the first matching frame. The frame length stays fixed, so the
+following frames and audio do not have to move. It then closes the file.
+
+9. C FILE FUNCTIONS USED
+
+fopen() opens a file and returns a file pointer.
+fread() reads bytes from the file into memory.
+fwrite() writes bytes from memory into the file.
+fputc() writes one byte.
+fseek() moves the current file position.
+ftell() returns the current file position.
+fflush() asks the library to write buffered output.
+fclose() closes the file.
+
+Some helpers use static so their names are local to their C source file.
+unsigned char is used for byte values. unsigned int is used for sizes and
+other nonnegative numbers. size_t is used for memory/string lengths.
+
+10. CURRENT LIMITS
+
+Use ID3v2.3.0 files with ordinary uncompressed text frames. Unsynchronisation
+and extended headers are rejected. Compression, encryption, grouping and
+other special frame flags are outside this implementation and are not
+fully validated. This is a learning project, not a general-purpose ID3 library.
+
+The editor changes existing frames only. It cannot add a field or increase
+its space. Editable frame data is limited to 1,024 bytes. Display buffers
+hold 256 bytes including the final zero byte. UTF-16 edit input is ASCII only.
+For encoding 00, non-ASCII bytes may display differently on a UTF-8 terminal.
+
+Keep a backup before editing. There is no automatic rollback if writing fails.
+Use the printed messages to check the outcome. Reader/editor errors do not
+always change the process exit status because these functions return void.
+
+11. ACKNOWLEDGEMENT
+
+This project is part of my learning at Emertxe Information Technologies.
+Thank you to Vikas A and Nandini Patil for their guidance and encouragement.
